@@ -17,6 +17,7 @@ type AppRole = "admin" | "owner" | "manager" | "cashier" | "user";
 
 interface UserProfile {
   id: string;
+  user_id: string;
   full_name: string;
   phone: string;
   email?: string;
@@ -64,15 +65,17 @@ export default function UserManagement() {
     }
   }, [permissionsLoading, canManageUsers]);
 
-  const fetchUsers = async () => {
+  const fetchUsers = async (forceNetwork = false) => {
     setLoading(true);
 
-    // Offline-first: profiles + roles from the local SQLite store
+    // Offline-first: profiles + roles from the local SQLite store.
+    // Force a fresh read after account or role changes so the list is correct immediately.
     const [profilesRes, rolesRes] = await Promise.all([
       offlineQuery<any>('profiles', () =>
-        supabase.from('profiles').select('*').order('created_at', { ascending: false })
+        supabase.from('profiles').select('*').order('created_at', { ascending: false }),
+        { forceNetwork }
       ),
-      offlineQuery<any>('user_roles', () => supabase.from('user_roles').select('user_id, role')),
+      offlineQuery<any>('user_roles', () => supabase.from('user_roles').select('user_id, role'), { forceNetwork }),
     ]);
 
     const profiles = [...(profilesRes.data || [])].sort(
@@ -93,7 +96,7 @@ export default function UserManagement() {
     // Map profiles to UserProfile with roles
     const usersWithRoles: UserProfile[] = (profiles || []).map(profile => ({
       ...profile,
-      roles: rolesMap[profile.id] || ['user']
+      roles: rolesMap[profile.user_id] || ['user']
     }));
 
     setUsers(usersWithRoles);
@@ -175,11 +178,11 @@ export default function UserManagement() {
       <div className="flex justify-between items-center">
         <div>
           <h1 className="text-3xl font-bold">User Management</h1>
-          <p className="text-muted-foreground">Manage system users and their roles</p>
+          <p className="text-muted-foreground">Create staff accounts instantly and manage their roles</p>
         </div>
         <Button onClick={handleAddUser}>
           <Plus className="h-4 w-4 mr-2" />
-          Add User
+          Add Staff
         </Button>
       </div>
 
@@ -279,7 +282,7 @@ export default function UserManagement() {
                           variant="ghost"
                           size="icon"
                           onClick={() => handleDeleteUser(userProfile)}
-                          disabled={userProfile.id === user?.id}
+                          disabled={userProfile.user_id === user?.id}
                         >
                           <Trash2 className="h-4 w-4" />
                         </Button>
@@ -327,13 +330,13 @@ export default function UserManagement() {
         open={addEditDialogOpen}
         onOpenChange={setAddEditDialogOpen}
         user={selectedUser}
-        onSuccess={fetchUsers}
+        onSuccess={() => fetchUsers(true)}
       />
 
       <DeleteUserDialog
         open={deleteDialogOpen}
         onOpenChange={setDeleteDialogOpen}
-        userId={selectedUser?.id || ''}
+        userId={selectedUser?.user_id || ''}
         userName={selectedUser?.full_name || 'Unknown'}
         onSuccess={fetchUsers}
       />

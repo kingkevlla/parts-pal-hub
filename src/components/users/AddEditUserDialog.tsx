@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -11,6 +11,7 @@ import { Loader2 } from "lucide-react";
 
 interface UserProfile {
   id: string;
+  user_id?: string;
   full_name: string;
   phone: string;
   email?: string;
@@ -33,6 +34,7 @@ export default function AddEditUserDialog({ open, onOpenChange, user, onSuccess 
     phone: "",
     email: "",
     password: "",
+    confirm_password: "",
     role: ""
   });
 
@@ -47,6 +49,7 @@ export default function AddEditUserDialog({ open, onOpenChange, user, onSuccess 
         phone: user.phone || "",
         email: user.email || "",
         password: "",
+        confirm_password: "",
         role: user.roles[0] || ""
       });
     } else {
@@ -55,10 +58,11 @@ export default function AddEditUserDialog({ open, onOpenChange, user, onSuccess 
         phone: "",
         email: "",
         password: "",
+        confirm_password: "",
         role: ""
       });
     }
-  }, [user]);
+  }, [user, open]);
 
   const fetchRoles = async () => {
     setRoles([
@@ -75,59 +79,70 @@ export default function AddEditUserDialog({ open, onOpenChange, user, onSuccess 
     setLoading(true);
 
     try {
+      if (!formData.role) throw new Error("Select a role for this staff member.");
+
       if (user) {
-        // Update existing user
+        const accountId = user.user_id || user.id;
         const upd = await offlineMutate("profiles", "update", {
           full_name: formData.full_name,
           phone: formData.phone
-        }, { id: user.id });
+        }, { user_id: accountId });
         if (!upd.success) throw upd.error;
 
-        // Update role
         const role = roles.find(r => r.name === formData.role);
         if (role) {
-          await offlineMutate("user_roles", "delete", null, { user_id: user.id });
-          const ins = await offlineMutate("user_roles", "insert", { user_id: user.id, role: role.name });
+          const del = await offlineMutate("user_roles", "delete", null, { user_id: accountId });
+          if (!del.success) throw del.error;
+          const ins = await offlineMutate("user_roles", "insert", { user_id: accountId, role: role.name });
           if (!ins.success) throw ins.error;
         }
 
-        toast({ title: "User updated successfully" });
+        toast({ title: "Staff member updated successfully" });
       } else {
-        // Create new user - this requires auth.admin functions
-        // For now, we'll create a basic profile and inform user to set password
-        const { data: authData, error: authError } = await supabase.auth.signUp({
-          email: formData.email,
-          password: formData.password,
-          options: {
-            data: {
-              full_name: formData.full_name
-            }
-          }
-        });
-
-        if (authError) throw authError;
-
-        if (authData.user) {
-          // Update profile
-          await offlineMutate("profiles", "update", { phone: formData.phone }, { id: authData.user.id });
-
-          // Assign role
-          const role = roles.find(r => r.name === formData.role);
-          if (role) {
-            await offlineMutate("user_roles", "delete", null, { user_id: authData.user.id });
-            await offlineMutate("user_roles", "insert", { user_id: authData.user.id, role: role.name });
-          }
+        if (!navigator.onLine) {
+          throw new Error("Connect to the internet to create this account. The password is never stored for offline sync.");
+        }
+        if (formData.password.length < 8) {
+          throw new Error("Use a password with at least 8 characters.");
+        }
+        if (formData.password !== formData.confirm_password) {
+          throw new Error("The passwords do not match.");
         }
 
+        const { data, error } = await supabase.functions.invoke("create-staff-account", {
+          body: {
+            full_name: formData.full_name,
+            email: formData.email,
+            password: formData.password,
+            phone: formData.phone,
+            role: formData.role,
+          },
+        });
 
-        toast({ title: "User created successfully" });
+        if (error) {
+          let message = error.message;
+          const response = (error as any).context;
+          if (response instanceof Response) {
+            try {
+              const body = await response.clone().json();
+              if (body?.error) message = body.error;
+            } catch { /* keep the original error message */ }
+          }
+          throw new Error(message);
+        }
+        if (data?.error) throw new Error(data.error);
+
+        toast({
+          title: "Staff account created",
+          description: `${formData.email} can sign in now. No sign-up email was sent.`,
+        });
       }
 
       onSuccess();
       onOpenChange(false);
     } catch (error: any) {
       toast({
-        title: "Error",
+        title: user ? "Could not update staff member" : "Could not create staff account",
         description: error.message,
         variant: "destructive"
       });
@@ -140,7 +155,12 @@ export default function AddEditUserDialog({ open, onOpenChange, user, onSuccess 
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-[500px]">
         <DialogHeader>
-          <DialogTitle>{user ? "Edit User" : "Add New User"}</DialogTitle>
+          <DialogTitle>{user ? "Edit Staff Member" : "Add Staff Member"}</DialogTitle>
+          {!user && (
+            <DialogDescription>
+              Set their login details here. They can sign in immediately, and no sign-up email will be sent.
+            </DialogDescription>
+          )}
         </DialogHeader>
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-2">
@@ -173,8 +193,23 @@ export default function AddEditUserDialog({ open, onOpenChange, user, onSuccess 
                   type="password"
                   value={formData.password}
                   onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+                  autoComplete="new-password"
                   required
-                  minLength={6}
+                  minLength={8}
+                />
+                <p className="text-xs text-muted-foreground">At least 8 characters. Share it privately with the staff member.</p>
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="confirm_password">Confirm Password</Label>
+                <Input
+                  id="confirm_password"
+                  type="password"
+                  value={formData.confirm_password}
+                  onChange={(e) => setFormData({ ...formData, confirm_password: e.target.value })}
+                  autoComplete="new-password"
+                  required
+                  minLength={8}
                 />
               </div>
             </>
@@ -211,7 +246,7 @@ export default function AddEditUserDialog({ open, onOpenChange, user, onSuccess 
             </Button>
             <Button type="submit" disabled={loading}>
               {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              {user ? "Update" : "Create"} User
+              {user ? "Update Staff Member" : "Create Staff Account"}
             </Button>
           </DialogFooter>
         </form>

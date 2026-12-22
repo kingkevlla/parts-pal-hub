@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
 import { offlineQuery, offlineMutate } from "@/lib/offlineHelpers";
 
@@ -21,13 +22,15 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Shield, User } from "lucide-react";
+import { Plus, Shield, User } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
+import AddEditUserDialog from "@/components/users/AddEditUserDialog";
 
 type AppRole = "admin" | "owner" | "manager" | "cashier" | "user";
 
 interface UserProfile {
   id: string;
+  user_id: string;
   full_name: string;
   phone: string;
   role: AppRole;
@@ -47,6 +50,7 @@ export default function UserManagementSettings() {
   const { toast } = useToast();
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [loading, setLoading] = useState(true);
+  const [addDialogOpen, setAddDialogOpen] = useState(false);
 
   const canManageUsers = isAdmin || isOwner;
 
@@ -58,11 +62,11 @@ export default function UserManagementSettings() {
     }
   }, [permissionsLoading, canManageUsers]);
 
-  const fetchUsers = async () => {
+  const fetchUsers = async (forceNetwork = false) => {
     try {
       const [profilesRes, rolesRes] = await Promise.all([
-        offlineQuery<any>("profiles", () => supabase.from("profiles").select("*")),
-        offlineQuery<any>("user_roles", () => supabase.from("user_roles").select("*")),
+        offlineQuery<any>("profiles", () => supabase.from("profiles").select("*"), { forceNetwork }),
+        offlineQuery<any>("user_roles", () => supabase.from("user_roles").select("*"), { forceNetwork }),
       ]);
 
       const rolesMap: Record<string, AppRole> = {};
@@ -72,7 +76,7 @@ export default function UserManagementSettings() {
 
       const usersWithRoles: UserProfile[] = (profilesRes.data || []).map((profile: any) => ({
         ...profile,
-        role: rolesMap[profile.id] || rolesMap[profile.user_id] || "user"
+        role: rolesMap[profile.user_id] || "user"
       }));
 
       setUsers(usersWithRoles);
@@ -91,7 +95,7 @@ export default function UserManagementSettings() {
       toast({
         title: res.offline ? "Role update queued (offline)" : "User role updated successfully",
       });
-      fetchUsers();
+      fetchUsers(!res.offline);
     } catch (error: any) {
       toast({ title: "Error updating user role", description: error.message, variant: "destructive" });
     }
@@ -115,9 +119,15 @@ export default function UserManagementSettings() {
 
   return (
     <Card>
-      <CardHeader>
-        <CardTitle>User Management</CardTitle>
-        <CardDescription>Manage users and assign roles</CardDescription>
+      <CardHeader className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+        <div className="space-y-1.5">
+          <CardTitle>User Management</CardTitle>
+          <CardDescription>Create staff accounts without sign-up emails and manage their roles</CardDescription>
+        </div>
+        <Button onClick={() => setAddDialogOpen(true)}>
+          <Plus className="mr-2 h-4 w-4" />
+          Add Staff
+        </Button>
       </CardHeader>
       <CardContent>
         <Table>
@@ -148,8 +158,8 @@ export default function UserManagementSettings() {
                 <TableCell>
                   <Select
                     value={userProfile.role}
-                    onValueChange={(value: AppRole) => handleRoleChange(userProfile.id, value)}
-                    disabled={userProfile.id === user?.id}
+                    onValueChange={(value: AppRole) => handleRoleChange(userProfile.user_id, value)}
+                    disabled={userProfile.user_id === user?.id}
                   >
                     <SelectTrigger className="w-32">
                       <SelectValue placeholder="Select role" />
@@ -168,6 +178,12 @@ export default function UserManagementSettings() {
           </TableBody>
         </Table>
       </CardContent>
+      <AddEditUserDialog
+        open={addDialogOpen}
+        onOpenChange={setAddDialogOpen}
+        user={null}
+        onSuccess={() => fetchUsers(true)}
+      />
     </Card>
   );
 }
